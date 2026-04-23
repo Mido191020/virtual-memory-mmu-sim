@@ -3,6 +3,8 @@
 #include <vector>
 #include <iomanip>
 #include <climits>
+#include <cstdint>
+#include "frame_lru.h"
 
 using namespace std;
 
@@ -22,21 +24,14 @@ int global_clock = 0;
 
 // --- Helper: Find and Evict the Least Recently Used Frame ---
 int evict_lru() {
-    int min_time = INT_MAX;
-    int victim_frame = -1;
-
-    // 1. Scan Physical RAM to find the oldest frame
-    for (int i = 0; i < PHY_MEM_SIZE; i++) {
-        if (!ram[i].is_free && ram[i].last_access_time < min_time) {
-            min_time = ram[i].last_access_time;
-            victim_frame = i;
-        }
-    }
+    int victim_frame = find_lru_victim(ram);
 
     if (victim_frame == -1) {
         cerr << "Error: Memory is full but no pages to evict!" << endl;
         exit(1);
     }
+
+    int min_time = ram[victim_frame].last_access_time;
 
     // 2. Invalidate the OLD owner (The Reverse Map)
     int old_vpn = ram[victim_frame].owner_vpn;
@@ -59,13 +54,12 @@ int evict_lru() {
 // --- Helper: Allocate Frame (with Eviction) ---
 int allocate_frame(int vpn) {
     // 1. Try to find a free frame
-    for (int i = 0; i < PHY_MEM_SIZE; i++) {
-        if (ram[i].is_free) {
-            ram[i].is_free = false;
-            ram[i].owner_vpn = vpn;
-            ram[i].last_access_time = global_clock;
-            return i;
-        }
+    int free_frame = find_free_frame(ram);
+    if (free_frame != -1) {
+        ram[free_frame].is_free = false;
+        ram[free_frame].owner_vpn = vpn;
+        ram[free_frame].last_access_time = global_clock;
+        return free_frame;
     }
     
     // 2. If FULL -> Perform LRU Eviction

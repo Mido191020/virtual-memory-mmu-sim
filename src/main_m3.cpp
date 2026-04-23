@@ -4,6 +4,7 @@
 #include <fstream>
 #include <cstdint>
 #include <iomanip> // For nice formatting
+#include "tlb_cache.h"
 
 using namespace std;
 
@@ -29,6 +30,11 @@ const u64 ERR_PAGE_FAULT = -1;
 
 // GLOBAL CLOCK (For LRU)
 u64 Global_System_Clock = 0;
+
+u64 next_access_tick() {
+    Global_System_Clock++;
+    return Global_System_Clock;
+}
 
 /* ===================================================
    SECTION 2: Physical Memory (Hardware)
@@ -150,72 +156,7 @@ u64 Translate_Inverted(u64 PID, u64 VA) {
    SECTION 4: TLB Simulator (The Fast Path) ⚡
    =================================================== */
 
-struct TLBEntry {
-    u64 PID;
-    u64 VPN;
-    u64 PFN;
-    bool is_vaild;
-    u64 Timestampe; // For LRU
-};
-
-struct TLB_table {
-    TLBEntry array[TLB_TABLE_SIZE];
-};
-
-TLB_table* System_TLB = new TLB_table;
-
-// 1. Lookup (Reader)
-long long TLB_Lookup(u64 PID, u64 VA) {
-    u64 VPN = get_VPN(VA);
-
-    for (int i = 0; i < TLB_TABLE_SIZE; ++i) {
-        // Check for Valid Match
-        if (System_TLB->array[i].is_vaild &&
-            System_TLB->array[i].PID == PID &&
-            System_TLB->array[i].VPN == VPN) {
-
-            // HIT! Update LRU Time
-            Global_System_Clock++;
-            System_TLB->array[i].Timestampe = Global_System_Clock;
-            return System_TLB->array[i].PFN;
-        }
-    }
-    // Return -1 AFTER checking everyone
-    return -1;
-}
-
-// 2. Update (Writer + LRU Eviction)
-void TLB_Update(u64 PID, u64 VPN, u64 PFN) {
-    // A. Try to find empty spot
-    for (int i = 0; i < TLB_TABLE_SIZE; ++i) {
-        if (System_TLB->array[i].is_vaild == false) {
-            System_TLB->array[i].PID = PID;
-            System_TLB->array[i].VPN = VPN;
-            System_TLB->array[i].PFN = PFN;
-            System_TLB->array[i].is_vaild = true;
-            System_TLB->array[i].Timestampe = Global_System_Clock;
-            return;
-        }
-    }
-
-    // B. If full, Find Victim (Oldest Timestamp)
-    int victim_index = 0;
-    u64 min_time = System_TLB->array[0].Timestampe;
-
-    for (int i = 1; i < TLB_TABLE_SIZE; ++i) {
-        if (System_TLB->array[i].Timestampe < min_time) {
-            min_time = System_TLB->array[i].Timestampe;
-            victim_index = i;
-        }
-    }
-
-    // C. Overwrite Victim
-    System_TLB->array[victim_index].PID = PID;
-    System_TLB->array[victim_index].VPN = VPN;
-    System_TLB->array[victim_index].PFN = PFN;
-    System_TLB->array[victim_index].is_vaild = true;
-    System_TLB->array[victim_index].Timestampe = Global_System_Clock;
-}
+TlbCache<TLB_TABLE_SIZE> System_TLB;
 
 /* ===================================================
    SECTION 5: The Translation Manager 🚦
@@ -224,13 +165,14 @@ int TLB_Hits = 0;
 int TLB_Misses = 0;
 
 u64 Translate_With_TLB(u64 PID, u64 VA) {
+    next_access_tick();
+
     u64 VPN = get_VPN(VA);
     u64 offset = get_offset(VA);
 
     // Step 1: Try Fast Path
-    long long tlb_pfn = TLB_Lookup(PID, VA);
-
-    if (tlb_pfn != -1) {
+    u64 tlb_pfn = 0;
+    if (System_TLB.lookup(PID, VPN, true, Global_System_Clock, tlb_pfn)) {
         TLB_Hits++;
         return (tlb_pfn << 12) | offset;
     }
@@ -243,7 +185,7 @@ u64 Translate_With_TLB(u64 PID, u64 VA) {
 
     // Step 3: Update Cache
     u64 new_PFN = PA >> 12;
-    TLB_Update(PID, VPN, new_PFN);
+    System_TLB.update(PID, VPN, new_PFN, Global_System_Clock);
 
     return PA;
 }
@@ -253,35 +195,21 @@ u64 Translate_With_TLB(u64 PID, u64 VA) {
    =================================================== */
 
 void Print_TLB_State() {
-    cout << "\n   [DEBUG] TLB State (Current Time: " << Global_System_Clock << ")\n";
-    cout << "   --------------------------------------------------------------\n";
-    for(int i=0; i<TLB_TABLE_SIZE; ++i) {
-        cout << "   Slot " << i << ": ";
-        if(System_TLB->array[i].is_vaild) {
-            cout << "PID:" << System_TLB->array[i].PID
-                 << " | VPN:" << System_TLB->array[i].VPN
-                 << " | PFN:" << System_TLB->array[i].PFN
-                 << " | Time:" << System_TLB->array[i].Timestampe << "\n";
-        } else {
-            cout << "[EMPTY]\n";
-        }
-    }
-    cout << "   --------------------------------------------------------------\n";
+    System_TLB.print(cout, Global_System_Clock);
 }
 
 void Visualize_Translation(u64 PID, u64 VA) {
     cout << "\n   [VISUALIZER] Inspecting PID: " << PID << " VA: 0x" << hex << VA << dec << "\n";
 
-    // Check TLB
-    long long tlb_pfn = TLB_Lookup(PID, VA); // Note: This will update timestamp if hit!
-
-    if (tlb_pfn != -1) {
+    // Check TLB without mutating LRU state
+    u64 vpn = get_VPN(VA);
+    u64 tlb_pfn = 0;
+    if (System_TLB.lookup(PID, vpn, false, Global_System_Clock, tlb_pfn)) {
         cout << "   └── TLB: HIT! 🎯 -> Frame " << tlb_pfn << "\n";
     } else {
         cout << "   └── TLB: MISS ❌ -> Searching Inverted Page Table...\n";
 
         // Show Hashing
-        u64 vpn = get_VPN(VA);
         u64 idx = Hash_Function(PID, vpn);
         Node* current = System_IPT->buckets[idx];
 
@@ -330,11 +258,7 @@ void System_Boot() {
     init_free_list(&physical_memory);
     Init_IPT();
 
-    // Clean TLB Registers
-    for (int i = 0; i < TLB_TABLE_SIZE; ++i) {
-        System_TLB->array[i].is_vaild = false;
-        System_TLB->array[i].Timestampe = 0;
-    }
+    System_TLB.reset();
 
     cout << "System Booted. Inverted Page Table + TLB Ready.\n";
 }

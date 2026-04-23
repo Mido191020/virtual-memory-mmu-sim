@@ -19,6 +19,11 @@ simulator
 
 # Generated Files
 input.txt
+input_tlb.txt
 repo_analysis.txt
 think.txt
 analyze_repo.sh
+
+# CMake Cache
+CMakeCache.txt
+CMakeFiles/
