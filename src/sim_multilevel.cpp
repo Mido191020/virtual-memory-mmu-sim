@@ -29,11 +29,17 @@
 #include <iomanip>
 #include <cstdio>
 #include <cstdint>
+#include <atomic>
+#include <shared_mutex>
+#include <mutex>
 
 using namespace paging;
 
 // --- M4 uses 64 frames (larger than M3's 32) ---
 constexpr int NUM_FRAMES = 64;
+
+// --- Global Simulation Lock ---
+static std::shared_mutex sim_mutex;
 
 /**
  * @brief Evict the LRU frame and invalidate its old PTE.
@@ -81,7 +87,7 @@ static frame_id_t allocate_frame_for(
         MultiLevelPageTable& pt,
         LruPolicy& policy,
         SimStats& stats,
-        int clock)
+        int current_clock)
 {
     // Try free frame first
     frame_id_t frame = mem.allocate();
@@ -89,21 +95,13 @@ static frame_id_t allocate_frame_for(
     if (frame == INVALID_FRAME) {
         // No free frames -> evict LRU victim
         frame = evict_lru(mem, pt, policy, stats);
-
-        // Reset the victim frame for reuse
-        auto& fi = mem.info(frame);
-        fi.is_free = false;
-        fi.owner_vpn = vpn;
-        fi.owner_pid = 0;
-        fi.last_access_time = clock;
-    } else {
-        // Fresh allocation
-        auto& fi = mem.info(frame);
-        fi.is_free = false;
-        fi.owner_vpn = vpn;
-        fi.owner_pid = 0;
-        fi.last_access_time = clock;
     }
+    
+    auto& fi = mem.info(frame);
+    fi.is_free = false;
+    fi.owner_vpn = vpn;
+    fi.owner_pid = 0;
+    fi.last_access_time = current_clock;
 
     return frame;
 }
@@ -122,14 +120,16 @@ static pfn_t translate_address(
         PhysicalMemory& mem,
         LruPolicy& policy,
         SimStats& stats,
-        int& clock)
+        std::atomic<int>& clock)
 {
-    clock++;
+    std::unique_lock<std::shared_mutex> lock(sim_mutex);
+    
+    int current_clock = ++clock;
     stats.translations++;
 
     vpn_t vpn = addr::get_vpn(virtual_addr);
 
-    std::cout << "Time: " << std::setw(3) << clock
+    std::cout << "Time: " << std::setw(3) << current_clock
               << " | Req: 0x" << std::hex << virtual_addr << std::dec
               << " (VPN: " << vpn << ") ... ";
 
@@ -141,10 +141,10 @@ static pfn_t translate_address(
         std::cout << "\033[1;31mMISS\033[0m -> ";
         stats.page_faults++;
 
-        frame_id_t new_frame = allocate_frame_for(vpn, mem, pt, policy, stats, clock);
+        frame_id_t new_frame = allocate_frame_for(vpn, mem, pt, policy, stats, current_clock);
         pt.map(virtual_addr, static_cast<pfn_t>(new_frame));
 
-        policy.on_access(new_frame, clock);
+        policy.on_access(new_frame, current_clock);
 
         std::cout << "Allocated Frame " << new_frame << std::endl;
         return static_cast<pfn_t>(new_frame);
@@ -152,8 +152,8 @@ static pfn_t translate_address(
 
     // HIT -> update LRU timestamp
     pfn_t frame = result.frame;
-    mem.info(static_cast<frame_id_t>(frame)).last_access_time = clock;
-    policy.on_access(static_cast<frame_id_t>(frame), clock);
+    mem.info(static_cast<frame_id_t>(frame)).last_access_time = current_clock;
+    policy.on_access(static_cast<frame_id_t>(frame), current_clock);
 
     std::cout << "\033[1;32mHIT\033[0m  -> Frame " << frame << std::endl;
     return frame;
@@ -172,7 +172,7 @@ int main() {
     MultiLevelPageTable pt;
     LruPolicy policy;
     SimStats stats;
-    int clock = 0;
+    std::atomic<int> clock(0);
 
     // Phase 1: Fill up memory (VPN 0 to 63)
     printf("--- Phase 1: Filling Memory ---\n");

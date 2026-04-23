@@ -19,6 +19,7 @@
 #include "core/config.h"
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace paging {
 
@@ -87,16 +88,17 @@ private:
     };
 
     struct PageDirectory {
-        PageTable* tables[SimConfig::ENTRIES_PER_TABLE]{};
+        int table_indices[SimConfig::ENTRIES_PER_TABLE];
 
         PageDirectory() {
             for (int i = 0; i < SimConfig::ENTRIES_PER_TABLE; ++i) {
-                tables[i] = nullptr;
+                table_indices[i] = -1;
             }
         }
     };
 
-    PageDirectory* root_;
+    PageDirectory root_;
+    std::vector<PageTable> table_arena_;
 };
 
 } // namespace paging

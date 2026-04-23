@@ -32,10 +32,13 @@ public:
      * pattern (owner_vpn) and LRU timestamp.
      */
     struct FrameInfo {
-        bool       is_free           = true;
-        vpn_t      owner_vpn        = 0;     // Reverse map: which VPN owns this frame
-        proc_id_t  owner_pid        = 0;     // Which process owns this frame
-        int        last_access_time = 0;     // Timestamp for LRU ordering
+        uint64_t owner_vpn : 36;  // Reverse map: which VPN owns this frame
+        uint64_t owner_pid : 16;  // Which process owns this frame
+        uint64_t is_free   : 1;   // Allocation status
+        uint64_t padding   : 11;  // Unused bits
+        int last_access_time;     // Timestamp for LRU ordering
+        
+        FrameInfo() : owner_vpn(0), owner_pid(0), is_free(1), padding(0), last_access_time(0) {}
     };
 
     /**

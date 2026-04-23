@@ -3,28 +3,37 @@
 
 /**
  * @file tlb_cache.h
- * @brief Translation Lookaside Buffer (TLB) with LRU replacement.
+ * @brief Translation Lookaside Buffer (TLB) with O(1) LRU replacement.
  *
  * A fixed-size, fully-associative cache that maps (PID, VPN) -> PFN.
- * Supports both mutating lookups (for real translation) and non-mutating
- * lookups (for debug visualization without disturbing LRU ordering).
- *
- * This module was identified as the best-written component in the original
- * project. Changes from the original src/tlb_cache.h are minimal:
- *   - Added paging namespace
- *   - Combined the two-pass update() into a single pass
- *   - Added Doxygen documentation
- *
- * Template parameter Size controls the number of TLB entries.
- * Small sizes (e.g., 4) are intentional — they force LRU eviction
- * for educational visibility.
+ * Implemented using a Hash Map + Doubly Linked List for true O(1) 
+ * lookups and evictions.
  */
 
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
+#include <list>
+#include <unordered_map>
+#include <functional>
 
 namespace paging {
+
+// Hash function for (PID, VPN)
+struct TlbKey {
+    std::uint64_t pid;
+    std::uint64_t vpn;
+    
+    bool operator==(const TlbKey& other) const {
+        return pid == other.pid && vpn == other.vpn;
+    }
+};
+
+struct TlbKeyHash {
+    std::size_t operator()(const TlbKey& k) const {
+        return std::hash<std::uint64_t>()(k.pid) ^ (std::hash<std::uint64_t>()(k.vpn) << 1);
+    }
+};
 
 template <std::size_t Size>
 class TlbCache {
@@ -33,102 +42,89 @@ public:
         std::uint64_t pid       = 0;
         std::uint64_t vpn       = 0;
         std::uint64_t pfn       = 0;
-        bool          is_valid  = false;
         std::uint64_t timestamp = 0;
     };
 
     /**
-     * @brief Look up a TLB entry by (pid, vpn).
-     * @param pid          Process identifier
-     * @param vpn          Virtual page number
-     * @param update_lru   If true, refresh the entry's timestamp (normal access).
-     *                     If false, read-only peek (for visualization/debug).
-     * @param access_time  Current global clock value
-     * @param out_pfn      [out] Set to the physical frame number on hit
-     * @return true on hit, false on miss
+     * @brief Look up a TLB entry by (pid, vpn) in O(1).
      */
     bool lookup(std::uint64_t pid, std::uint64_t vpn, bool update_lru,
                 std::uint64_t access_time, std::uint64_t& out_pfn) {
-        for (std::size_t i = 0; i < Size; ++i) {
-            Entry& entry = entries_[i];
-            if (entry.is_valid && entry.pid == pid && entry.vpn == vpn) {
-                if (update_lru) {
-                    entry.timestamp = access_time;
-                }
-                out_pfn = entry.pfn;
-                return true;
-            }
+        TlbKey key{pid, vpn};
+        auto it = map_.find(key);
+        if (it == map_.end()) {
+            return false;
         }
-        return false;
+
+        // Hit!
+        if (update_lru) {
+            // Move to front of list (most recently used)
+            lru_list_.splice(lru_list_.begin(), lru_list_, it->second);
+            it->second->timestamp = access_time;
+        }
+        
+        out_pfn = it->second->pfn;
+        return true;
     }
 
     /**
-     * @brief Insert or update a TLB entry.
+     * @brief Insert or update a TLB entry in O(1).
      *
-     * If an empty slot exists, use it. Otherwise, evict the LRU entry
-     * (smallest timestamp). Combined into a single pass for efficiency.
+     * If at capacity, evicts the LRU entry (back of list).
      */
     void update(std::uint64_t pid, std::uint64_t vpn,
                 std::uint64_t pfn, std::uint64_t access_time) {
-        // Single-pass: find either an empty slot or the LRU victim
-        std::size_t target_index = 0;
-        std::uint64_t min_time = entries_[0].timestamp;
-        bool found_empty = false;
-
-        for (std::size_t i = 0; i < Size; ++i) {
-            Entry& entry = entries_[i];
-
-            // Prefer empty slots
-            if (!entry.is_valid && !found_empty) {
-                target_index = i;
-                found_empty = true;
-                break;  // Empty slot found, no need to continue
-            }
-
-            // Track LRU victim (smallest timestamp among valid entries)
-            if (entry.is_valid && entry.timestamp < min_time) {
-                min_time = entry.timestamp;
-                target_index = i;
-            }
+        TlbKey key{pid, vpn};
+        auto it = map_.find(key);
+        
+        if (it != map_.end()) {
+            // Exists, just update and move to front
+            it->second->pfn = pfn;
+            it->second->timestamp = access_time;
+            lru_list_.splice(lru_list_.begin(), lru_list_, it->second);
+            return;
         }
 
-        // Write the new entry
-        Entry& target = entries_[target_index];
-        target.pid       = pid;
-        target.vpn       = vpn;
-        target.pfn       = pfn;
-        target.is_valid  = true;
-        target.timestamp = access_time;
+        // Doesn't exist. If full, evict from back.
+        if (map_.size() >= Size) {
+            auto lru = lru_list_.back();
+            TlbKey lru_key{lru.pid, lru.vpn};
+            map_.erase(lru_key);
+            lru_list_.pop_back();
+        }
+
+        // Insert new at front
+        lru_list_.push_front({pid, vpn, pfn, access_time});
+        map_[key] = lru_list_.begin();
     }
 
     /** @brief Invalidate all TLB entries. */
     void reset() {
-        for (std::size_t i = 0; i < Size; ++i) {
-            entries_[i] = Entry{};
-        }
+        map_.clear();
+        lru_list_.clear();
     }
 
     /** @brief Print TLB state for debugging. */
     void print(std::ostream& out, std::uint64_t current_time) const {
         out << "\n   [DEBUG] TLB State (Current Time: " << current_time << ")\n";
         out << "   --------------------------------------------------------------\n";
-        for (std::size_t i = 0; i < Size; ++i) {
-            const Entry& entry = entries_[i];
-            out << "   Slot " << i << ": ";
-            if (entry.is_valid) {
-                out << "PID:" << entry.pid
-                    << " | VPN:" << entry.vpn
-                    << " | PFN:" << entry.pfn
-                    << " | Time:" << entry.timestamp << "\n";
-            } else {
-                out << "[EMPTY]\n";
-            }
+        int i = 0;
+        for (const auto& entry : lru_list_) {
+            out << "   Slot " << i++ << ": ";
+            out << "PID:" << entry.pid
+                << " | VPN:" << entry.vpn
+                << " | PFN:" << entry.pfn
+                << " | Time:" << entry.timestamp << "\n";
+        }
+        for (; i < static_cast<int>(Size); ++i) {
+            out << "   Slot " << i << ": [EMPTY]\n";
         }
         out << "   --------------------------------------------------------------\n";
     }
 
 private:
-    Entry entries_[Size]{};
+    std::list<Entry> lru_list_; // Front is MRU, back is LRU
+    std::unordered_map<TlbKey, typename std::list<Entry>::iterator, TlbKeyHash> map_;
 };
 
 } // namespace paging

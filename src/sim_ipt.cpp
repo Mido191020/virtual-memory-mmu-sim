@@ -32,11 +32,17 @@
 #include <iostream>
 #include <string>
 #include <iomanip>
+#include <atomic>
+#include <shared_mutex>
+#include <mutex>
 
 using namespace paging;
 
 // --- TLB size is a compile-time constant (template parameter) ---
 constexpr std::size_t TLB_SIZE = 4;
+
+// --- Global Simulation Lock ---
+static std::shared_mutex sim_mutex;
 
 /**
  * @brief Translate a virtual address through the TLB + IPT pipeline.
@@ -52,9 +58,12 @@ static TranslationResult translate_with_tlb(
         InvertedPageTable& ipt,
         PhysicalMemory& mem,
         SimStats& stats,
-        int& clock)
+        std::atomic<int>& clock)
 {
-    clock++;
+    // Write lock because we update clock, stats, and potentially tlb/mem
+    std::unique_lock<std::shared_mutex> lock(sim_mutex);
+    
+    int current_clock = ++clock;
     stats.translations++;
 
     vpn_t vpn   = addr::get_vpn(va);
@@ -62,7 +71,7 @@ static TranslationResult translate_with_tlb(
 
     // Step 1: TLB fast path
     u64 tlb_pfn = 0;
-    if (tlb.lookup(pid, vpn, true, clock, tlb_pfn)) {
+    if (tlb.lookup(pid, vpn, true, current_clock, tlb_pfn)) {
         stats.tlb_hits++;
         return addr::make_pa(tlb_pfn, offset);
     }
@@ -89,14 +98,14 @@ static TranslationResult translate_with_tlb(
         auto& fi = mem.info(new_frame);
         fi.owner_vpn = vpn;
         fi.owner_pid = pid;
-        fi.last_access_time = clock;
+        fi.last_access_time = current_clock;
 
         ipt.insert(pid, vpn, static_cast<pfn_t>(new_frame));
         pfn = static_cast<pfn_t>(new_frame);
     }
 
     // Step 3: Update TLB with the new/found mapping
-    tlb.update(pid, vpn, pfn, clock);
+    tlb.update(pid, vpn, pfn, current_clock);
 
     return addr::make_pa(pfn, offset);
 }
@@ -106,7 +115,7 @@ static TranslationResult translate_with_tlb(
  */
 static void store(proc_id_t pid, u64 va, char data,
                   TlbCache<TLB_SIZE>& tlb, InvertedPageTable& ipt,
-                  PhysicalMemory& mem, SimStats& stats, int& clock)
+                  PhysicalMemory& mem, SimStats& stats, std::atomic<int>& clock)
 {
     auto result = translate_with_tlb(pid, va, tlb, ipt, mem, stats, clock);
     if (result.has_value()) {
@@ -121,7 +130,7 @@ static void store(proc_id_t pid, u64 va, char data,
  */
 static char load(proc_id_t pid, u64 va,
                  TlbCache<TLB_SIZE>& tlb, InvertedPageTable& ipt,
-                 PhysicalMemory& mem, SimStats& stats, int& clock)
+                 PhysicalMemory& mem, SimStats& stats, std::atomic<int>& clock)
 {
     auto result = translate_with_tlb(pid, va, tlb, ipt, mem, stats, clock);
     if (result.has_value()) {
@@ -137,7 +146,7 @@ static char load(proc_id_t pid, u64 va,
  * @brief Run the built-in TLB batch test scenario.
  */
 static void run_batch_test(TlbCache<TLB_SIZE>& tlb, InvertedPageTable& ipt,
-                           PhysicalMemory& mem, SimStats& stats, int& clock)
+                           PhysicalMemory& mem, SimStats& stats, std::atomic<int>& clock)
 {
     std::cout << "\n=== RUNNING TLB BATCH TEST ===\n";
 
@@ -156,8 +165,11 @@ static void run_batch_test(TlbCache<TLB_SIZE>& tlb, InvertedPageTable& ipt,
         } else if (cmd.operation == 'R') {
             load(cmd.pid, cmd.va, tlb, ipt, mem, stats, clock);
         } else if (cmd.operation == 'V') {
-            viz::visualize_ipt_translation(cmd.pid, cmd.va, tlb, ipt, clock);
-            tlb.print(std::cout, clock);
+            // Read lock for visualization
+            std::shared_lock<std::shared_mutex> lock(sim_mutex);
+            int current_clock = clock.load();
+            viz::visualize_ipt_translation(cmd.pid, cmd.va, tlb, ipt, current_clock);
+            tlb.print(std::cout, current_clock);
         }
     }
 
@@ -177,7 +189,7 @@ int main() {
     InvertedPageTable ipt(config.ipt_bucket_count);
     TlbCache<TLB_SIZE> tlb;
     SimStats stats;
-    int clock = 0;
+    std::atomic<int> clock(0);
 
     std::cout << "System Booted. Inverted Page Table + TLB Ready.\n";
 

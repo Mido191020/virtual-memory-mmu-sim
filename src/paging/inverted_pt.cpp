@@ -12,21 +12,14 @@ namespace paging {
 
 InvertedPageTable::InvertedPageTable(int bucket_count)
     : bucket_count_(bucket_count)
-    , buckets_(bucket_count, nullptr)
+    , size_(0)
+    , buckets_(bucket_count)
 {
 }
 
 InvertedPageTable::~InvertedPageTable() {
-    // Walk every chain and free every node
-    for (int i = 0; i < bucket_count_; ++i) {
-        Node* current = buckets_[i];
-        while (current != nullptr) {
-            Node* next = current->next;
-            delete current;
-            current = next;
-        }
-        buckets_[i] = nullptr;
-    }
+    // Vector of Entry structs cleans itself up automatically.
+    // Zero dynamic allocations!
 }
 
 int InvertedPageTable::hash(proc_id_t pid, vpn_t vpn) const {
@@ -35,60 +28,72 @@ int InvertedPageTable::hash(proc_id_t pid, vpn_t vpn) const {
     return static_cast<int>(combined % bucket_count_);
 }
 
-InvertedPageTable::Node* InvertedPageTable::find_in_chain(
-        Node* head, proc_id_t pid, vpn_t vpn) const {
-    Node* current = head;
-    while (current != nullptr) {
-        if (current->pid == pid && current->vpn == vpn) {
-            return current;
+int InvertedPageTable::find_index(proc_id_t pid, vpn_t vpn) const {
+    int start_idx = hash(pid, vpn);
+    int idx = start_idx;
+    
+    do {
+        const Entry& entry = buckets_[idx];
+        if (!entry.is_valid && !entry.is_tombstone) {
+            return -1; // Reached an empty slot
         }
-        current = current->next;
-    }
-    return nullptr;
+        if (entry.is_valid && entry.pid == pid && entry.vpn == vpn) {
+            return idx; // Found it
+        }
+        idx = (idx + 1) % bucket_count_;
+    } while (idx != start_idx);
+    
+    return -1;
 }
 
 std::optional<pfn_t> InvertedPageTable::lookup(proc_id_t pid, vpn_t vpn) const {
-    int idx = hash(pid, vpn);
-    Node* node = find_in_chain(buckets_[idx], pid, vpn);
-    if (node != nullptr) {
-        return node->pfn;
+    int idx = find_index(pid, vpn);
+    if (idx != -1) {
+        return buckets_[idx].pfn;
     }
     return std::nullopt;
 }
 
 void InvertedPageTable::insert(proc_id_t pid, vpn_t vpn, pfn_t pfn) {
-    int idx = hash(pid, vpn);
-
-    // Check if mapping already exists (update in place)
-    Node* existing = find_in_chain(buckets_[idx], pid, vpn);
-    if (existing != nullptr) {
-        existing->pfn = pfn;
+    // Check if it already exists to update in place
+    int existing_idx = find_index(pid, vpn);
+    if (existing_idx != -1) {
+        buckets_[existing_idx].pfn = pfn;
         return;
     }
-
-    // Insert new node at the head of the chain
-    Node* new_node = new Node{pid, vpn, pfn, buckets_[idx]};
-    buckets_[idx] = new_node;
+    
+    // We assume the table is never completely full because it's sized by physical frames
+    // (In a real system, IPT size == physical memory size, or slightly larger)
+    if (size_ >= bucket_count_) {
+        std::cerr << "CRITICAL ERROR: Inverted Page Table is full!" << std::endl;
+        return;
+    }
+    
+    int start_idx = hash(pid, vpn);
+    int idx = start_idx;
+    
+    do {
+        Entry& entry = buckets_[idx];
+        if (!entry.is_valid) {
+            entry.pid = pid;
+            entry.vpn = vpn;
+            entry.pfn = pfn;
+            entry.is_valid = true;
+            entry.is_tombstone = false;
+            size_++;
+            return;
+        }
+        idx = (idx + 1) % bucket_count_;
+    } while (idx != start_idx);
 }
 
 bool InvertedPageTable::remove(proc_id_t pid, vpn_t vpn) {
-    int idx = hash(pid, vpn);
-    Node* current = buckets_[idx];
-    Node* prev = nullptr;
-
-    while (current != nullptr) {
-        if (current->pid == pid && current->vpn == vpn) {
-            // Unlink from chain
-            if (prev != nullptr) {
-                prev->next = current->next;
-            } else {
-                buckets_[idx] = current->next;
-            }
-            delete current;
-            return true;
-        }
-        prev = current;
-        current = current->next;
+    int idx = find_index(pid, vpn);
+    if (idx != -1) {
+        buckets_[idx].is_valid = false;
+        buckets_[idx].is_tombstone = true; // Mark as deleted so linear probing doesn't break
+        size_--;
+        return true;
     }
     return false;
 }
@@ -99,20 +104,17 @@ void InvertedPageTable::print_bucket(int index, std::ostream& out) const {
         return;
     }
 
-    Node* current = buckets_[index];
-    if (current == nullptr) {
-        out << "      └── [EMPTY]\n";
+    const Entry& current = buckets_[index];
+    if (!current.is_valid) {
+        if (current.is_tombstone) out << "      └── [TOMBSTONE]\n";
+        else out << "      └── [EMPTY]\n";
         return;
     }
 
-    int step = 1;
-    while (current != nullptr) {
-        out << "      └── Node " << step++
-            << ": [PID:" << current->pid
-            << ", VPN:" << current->vpn
-            << ", PFN:" << current->pfn << "]\n";
-        current = current->next;
-    }
+    out << "      └── Slot " << index
+        << ": [PID:" << current.pid
+        << ", VPN:" << current.vpn
+        << ", PFN:" << current.pfn << "]\n";
 }
 
 } // namespace paging

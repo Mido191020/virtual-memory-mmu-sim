@@ -74,18 +74,20 @@ public:
     int hash(proc_id_t pid, vpn_t vpn) const;
 
 private:
-    struct Node {
+    struct Entry {
         proc_id_t  pid;
         vpn_t  vpn;
         pfn_t  pfn;
-        Node*  next;
+        bool   is_valid = false;
+        bool   is_tombstone = false;
     };
 
-    int                bucket_count_;
-    std::vector<Node*> buckets_;
+    int bucket_count_;
+    int size_; // Number of active elements
+    std::vector<Entry> buckets_;
 
-    /** Find a node matching (pid, vpn) in the given chain. */
-    Node* find_in_chain(Node* head, proc_id_t pid, vpn_t vpn) const;
+    /** Find an entry matching (pid, vpn) using linear probing. Returns index or -1 if not found. */
+    int find_index(proc_id_t pid, vpn_t vpn) const;
 };
 
 } // namespace paging
