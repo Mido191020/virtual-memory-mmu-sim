@@ -1,0 +1,19 @@
+name: C++ CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure CMake with ASan/UBSan
+        run: cmake -S . -B build -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -g"
+      - name: Build all targets
+        run: cmake --build build
+      - name: Run 22 unit tests
+        run: ./build/paging_tests
