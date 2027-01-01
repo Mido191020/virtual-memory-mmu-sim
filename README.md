@@ -1,6 +1,9 @@
-# Paging Simulator
+# Virtual Memory MMU Simulator (`virtual-memory-mmu-sim`)
 
-A modular, educational operating system paging simulator written in C++17. This project implements two fundamental memory management techniques — **Inverted Page Tables** and **Multi-Level Hierarchical Paging** — with interactive visualization, TLB caching, and pluggable page replacement algorithms.
+[![C++ CI](https://github.com/Mido191020/virtual-memory-mmu-sim/actions/workflows/ci.yml/badge.svg)](https://github.com/Mido191020/virtual-memory-mmu-sim/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+A modular operating-system virtual memory MMU engine written in C++17. This project implements **Inverted Page Tables (IPT)** and **Multi-Level Hierarchical Paging** with interactive translation visualization, LRU TLB caching, pluggable page replacement policies, and 22 unit tests verified under ASan/UBSan CI.
 
 Designed for students and systems engineers who want to see **how virtual memory actually works** at the hardware level, with rich console output that makes invisible MMU behavior visible.
 
@@ -45,7 +48,7 @@ Designed for students and systems engineers who want to see **how virtual memory
 | **Rich Visualization** | Step-by-step translation pipeline display: TLB lookup → hash computation → chain walk → frame allocation |
 | **Zero Global State** | All simulation state is local to `main()` — fully testable and composable |
 | **Pluggable Algorithms** | Abstract `ReplacementPolicy` interface — add new algorithms without modifying core code |
-| **23 Unit Tests** | Comprehensive test coverage of all core modules |
+| **22 Unit Tests** | Comprehensive ASan/UBSan-verified coverage across all core modules (`paging_tests`) |
 
 ---
 
@@ -99,8 +102,8 @@ Designed for students and systems engineers who want to see **how virtual memory
 
 ```bash
 # Clone the repository
-git clone https://github.com/your-username/paging-simulator.git
-cd paging-simulator
+git clone https://github.com/Mido191020/virtual-memory-mmu-sim.git
+cd virtual-memory-mmu-sim
 
 # Configure and build
 cmake -S . -B build
@@ -199,8 +202,10 @@ Time:  66 | Req: 0x40000 (VPN: 64) ... MISS -> Allocated Frame 1
 ## Project Structure
 
 ```
-paging-simulator/
+virtual-memory-mmu-sim/
+├── .github/workflows/ci.yml        # GitHub Actions CI (CMake + ASan/UBSan + 22 unit tests)
 ├── CMakeLists.txt                  # Build configuration (targets + warnings)
+├── LICENSE                         # MIT License
 ├── README.md                       # This file
 ├── ROADMAP.md                      # Evolution plan and future work
 │
@@ -237,7 +242,7 @@ paging-simulator/
 │   └── sim_multilevel.cpp          # ★ Main: Multi-level paging + LRU demo
 │
 ├── tests/
-│   ├── test_unit.cpp               # 23 unit tests for all core modules
+│   ├── test_unit.cpp               # 22 unit tests for all core modules
 │   ├── test_smoke.ps1              # Windows build+run smoke test
 │   ├── test_smoke.sh               # Linux/macOS build+run smoke test
 │   └── test_regression.ps1         # Deterministic output regression tests
@@ -248,13 +253,11 @@ paging-simulator/
 │   ├── memory_concepts.md          # Virtual memory fundamentals
 │   └── TLB_IMPLEMENTATION.md       # TLB design notes
 │
-├── milestones/                     # Historical milestone snapshots (read-only)
-│   ├── M3/                         #   Single-level demand paging
-│   ├── M4/                         #   Multi-level paging
-│   ├── M5/                         #   N-level 64-bit generic paging
-│   └── M6/                         #   Inverted page table (proto-IPT)
-│
-└── analysis_docs/                  # Previous audit documentation
+└── milestones/                     # Historical milestone snapshots (read-only)
+    ├── M3/                         #   Single-level demand paging
+    ├── M4/                         #   Multi-level paging
+    ├── M5/                         #   N-level 64-bit generic paging
+    └── M6/                         #   Inverted page table (proto-IPT)
 ```
 
 ---
@@ -491,4 +494,4 @@ These files are **read-only reference material**. All active development targets
 
 ## License
 
-This project is for educational purposes. See the repository for license details.
+Copyright (c) 2026 Ahmed Tarek. Licensed under the [MIT License](LICENSE).
