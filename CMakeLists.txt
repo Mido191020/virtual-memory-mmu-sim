@@ -46,3 +46,7 @@ target_link_libraries(paging_sim_m4 paging_core)
 # ─── Unit Tests ───────────────────────────────────────────────
 add_executable(paging_tests tests/test_unit.cpp)
 target_link_libraries(paging_tests paging_core)
+
+# ─── Microbenchmark ───────────────────────────────────────────
+add_executable(paging_bench benchmarks/bench_mmu.cpp)
+target_link_libraries(paging_bench paging_core)

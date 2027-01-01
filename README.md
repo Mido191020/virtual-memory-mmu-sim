@@ -492,6 +492,25 @@ These files are **read-only reference material**. All active development targets
 
 ---
 
+## Benchmarks (`paging_bench`)
+
+Measured locally with `g++ -std=c++17 -O2` running `benchmarks/bench_mmu.cpp` (1,000,000 VA → PA translations across a 4-entry LRU TLB + 10-bucket Inverted Page Table):
+
+| Workload | Translations | Elapsed | Throughput | TLB Hit Rate |
+| :--- | ---: | ---: | ---: | ---: |
+| Hot working set (4 pages) | 1,000,000 | 25.15 ms | **39.76 M trans/s** | **100.00%** |
+| 80/20 locality (16 pages) | 1,000,000 | 34.27 ms | **29.18 M trans/s** | **67.35%** |
+| Thrashing set (32 pages) | 1,000,000 | 46.52 ms | **21.50 M trans/s** | **62.42%** |
+
+Build & run:
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target paging_bench
+./build/paging_bench
+```
+
+---
+
 ## License
 
 Copyright (c) 2026 Ahmed Tarek. Licensed under the [MIT License](LICENSE).
