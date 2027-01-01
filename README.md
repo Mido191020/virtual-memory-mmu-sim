@@ -418,7 +418,7 @@ See [docs/extending.md](docs/extending.md) for the full guide.
 ### Unit Tests
 
 ```bash
-# Build and run all 23 unit tests
+# Build and run all 22 unit tests
 cmake --build build
 ./build/paging_tests
 ```
@@ -437,7 +437,7 @@ Physical Memory:
   Testing: memory_allocation... [PASS]
   ...
 
-=== Results: 23/23 passed ===
+=== Results: 22/22 passed ===
 ```
 
 ### Smoke Tests
